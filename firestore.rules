@@ -1,0 +1,84 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // ===============================================================
+    // Assumed Data Model
+    // ===============================================================
+    //
+    // Collection: users/{userId}/outfits/{outfitId}
+    // Document ID: auto-generated
+    // Fields:
+    //   - type: string (required, < 50 chars)
+    //   - description: string (required, < 4000 chars)
+    //   - imagePrompt: string (required, < 4000 chars)
+    //   - imageUrl: string (optional, < 1MB)
+    //   - items: list of objects (required, max 20 items)
+    //   - createdAt: timestamp (required, immutable)
+    //   - userId: string (required, immutable, must match auth uid)
+    //
+    // ===============================================================
+
+    // Helper Functions
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function uidUnchanged() {
+      return !('userId' in request.resource.data) || request.resource.data.userId == request.auth.uid;
+    }
+
+    function uidNotModified() {
+      return !('userId' in request.resource.data) || request.resource.data.userId == resource.data.userId;
+    }
+
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    function validStringLength(field, minLen, maxLen) {
+      return request.resource.data[field] is string &&
+        request.resource.data[field].size() >= minLen &&
+        request.resource.data[field].size() <= maxLen;
+    }
+
+    function validOptionalStringLength(field, minLen, maxLen) {
+      return !(field in request.resource.data) ||
+        (request.resource.data[field] is string &&
+        request.resource.data[field].size() >= minLen &&
+        request.resource.data[field].size() <= maxLen);
+    }
+
+    function isValidItemsList() {
+      let items = request.resource.data.items;
+      return items is list && items.size() <= 20;
+    }
+
+    function isValidOutfit() {
+      return hasRequiredFields(['type', 'description', 'imagePrompt', 'items', 'createdAt', 'userId']) &&
+             hasOnlyAllowedFields(['type', 'description', 'imagePrompt', 'imageUrl', 'items', 'createdAt', 'userId']) &&
+             validStringLength('type', 1, 50) &&
+             validStringLength('description', 1, 4000) &&
+             validStringLength('imagePrompt', 1, 4000) &&
+             validOptionalStringLength('imageUrl', 0, 1048576) &&
+             isValidItemsList() &&
+             request.resource.data.createdAt is timestamp &&
+             request.resource.data.userId is string &&
+             request.resource.data.userId == request.auth.uid;
+    }
+
+    match /users/{userId}/outfits/{outfitId} {
+      allow read: if isOwner(userId);
+      allow create: if isOwner(userId) && isValidOutfit() && uidUnchanged();
+      allow update: if isOwner(userId) && isValidOutfit() && uidNotModified() && request.resource.data.createdAt == resource.data.createdAt;
+      allow delete: if isOwner(userId);
+    }
+  }
+}
